@@ -21,6 +21,7 @@ dependencies = [
 
 [project.scripts]
 morsecode-led-pd = "morsecode_led_pd:main"
+morse-receiver = "morsecode_led_pd.receiver.view_receiver:main"
 
 [build-system]
 requires = ["uv_build>=0.13.6,<0.14.0"]
