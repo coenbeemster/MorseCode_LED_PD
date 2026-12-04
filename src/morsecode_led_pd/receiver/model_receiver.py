@@ -1,6 +1,6 @@
 """Model class for receiving and decoding Morse code signals via an LDR sensor."""
 
-import time # noqa: I001
+import time  # noqa: I001
 import warnings
 
 from morsecode_led_pd.receiver.controller_receiver import ArduinoVISADevice, list_resources
@@ -29,17 +29,19 @@ REVERSE_MORSE_DICT = {
 class MorseReceiver:
     """Model class that decodes incoming LDR voltage pulses into text."""
 
-    def __init__(self, port="", dot_duration=0.15, threshold=1.5):
+    def __init__(self, port="", dot_duration=0.15, threshold=1.5, hysteresis=0.1):
         """Initializes the MorseReceiver state and timing parameters.
 
         Args:
             port (str, optional): VISA resource port name. Defaults to "".
             dot_duration (float, optional): Duration of a Morse dot in seconds. Defaults to 0.15.
             threshold (float, optional): Voltage threshold in Volts separating dark from light. Defaults to 1.5.
+            hysteresis (float, optional): Voltage margin in Volts to prevent noise triggers. Defaults to 0.1.
         """
         self.port = port
         self.dot_duration = dot_duration
         self.threshold = threshold
+        self.hysteresis = hysteresis
         self.device: ArduinoVISADevice | None = None
 
         self.reset()
@@ -80,7 +82,12 @@ class MorseReceiver:
             self.connect()
 
         voltage = float(self.device.get_input_voltage(channel=1))
-        is_light = voltage > self.threshold
+
+        if self._is_light_prev:
+            is_light = voltage > (self.threshold - self.hysteresis)
+        else:
+            is_light = voltage > (self.threshold + self.hysteresis)
+
         now = time.monotonic()
         elapsed = now - self._last_change
 
