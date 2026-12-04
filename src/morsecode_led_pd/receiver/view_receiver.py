@@ -1,4 +1,4 @@
-"""Graphical User Interface (GUI) for receiving Morse code messages via an LDR."""
+"""Graphical User Interface (GUI) for receiving Morse code messages via a light sensor."""
 
 import sys
 
@@ -16,7 +16,7 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
         """Initializes the main window, controls, message display, and polling timer."""
         super().__init__()
         self.setWindowTitle("Pythondaq - Morse Receiver")
-        self.resize(650, 420)
+        self.resize(750, 420)
 
         self.receiver = MorseReceiver()
 
@@ -34,9 +34,8 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
 
         controls_layout.addWidget(QtWidgets.QLabel("Threshold (V):"))
         self.threshold_spin = QtWidgets.QDoubleSpinBox()
-        self.threshold_spin.setRange(0.0, 3.3)
-        self.threshold_spin.setSingleStep(0.01)
-        self.threshold_spin.setDecimals(5)
+        self.threshold_spin.setRange(-3.3, 3.3)
+        self.threshold_spin.setSingleStep(0.1)
         self.threshold_spin.setValue(1.5)
         controls_layout.addWidget(self.threshold_spin)
 
@@ -44,8 +43,11 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
         self.dot_spin = QtWidgets.QDoubleSpinBox()
         self.dot_spin.setRange(0.05, 1.0)
         self.dot_spin.setSingleStep(0.05)
-        self.dot_spin.setValue(0.15)
+        self.dot_spin.setValue(0.25)
         controls_layout.addWidget(self.dot_spin)
+
+        self.invert_check = QtWidgets.QCheckBox("Light lowers voltage")
+        controls_layout.addWidget(self.invert_check)
 
         # Action buttons
         btn_layout = QtWidgets.QHBoxLayout()
@@ -69,7 +71,7 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
         self.status_bar = self.statusBar()
         self.status_bar.showMessage("No device selected.")
 
-        # Timer for polling the LDR without threads
+        # Timer for polling the sensor without threads
         self.poll_timer = QtCore.QTimer()
         self.poll_timer.timeout.connect(self.update_receiver)
 
@@ -99,7 +101,7 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
 
     @Slot(bool)
     def toggle_listening(self, listening: bool):
-        """Starts or stops reading the LDR sensor."""
+        """Starts or stops reading the sensor."""
         if listening:
             port = self.port_combo.currentText()
             if not port or port == "Select a port...":
@@ -111,6 +113,7 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
                 self.receiver.port = port
                 self.receiver.threshold = self.threshold_spin.value()
                 self.receiver.dot_duration = self.dot_spin.value()
+                self.receiver.invert = self.invert_check.isChecked()
                 self.receiver.reset()
                 self.receiver.connect()
             except (VisaIOError, ValueError, OSError) as exc:
@@ -130,13 +133,14 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
 
     @Slot()
     def update_receiver(self):
-        """Polls the LDR once and updates the live text display."""
+        """Polls the sensor once and updates the live text display."""
         try:
             self.receiver.threshold = self.threshold_spin.value()
             self.receiver.dot_duration = self.dot_spin.value()
+            self.receiver.invert = self.invert_check.isChecked()
             voltage, buffer_str, text = self.receiver.poll()
             self.message_display.setPlainText(text)
-            self.status_bar.showMessage(f"LDR: {voltage:.5f} V | Buffer: '{buffer_str}'")
+            self.status_bar.showMessage(f"Sensor: {voltage:.2f} V | Buffer: '{buffer_str}'")
         except (VisaIOError, ValueError, OSError) as exc:
             self.listen_btn.setChecked(False)
             self.status_bar.showMessage(f"Read error: {exc}")
