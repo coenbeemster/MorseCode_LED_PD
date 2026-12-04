@@ -1,4 +1,4 @@
-"""Model class for receiving and decoding Morse code signals via an LDR sensor."""
+"""Model class for receiving and decoding Morse code signals via a light sensor."""
 
 import time  # noqa: I001
 import warnings
@@ -27,34 +27,58 @@ REVERSE_MORSE_DICT = {
 
 
 class MorseReceiver:
-    """Model class that decodes incoming LDR voltage pulses into text."""
+    """Model class that decodes incoming light sensor voltage pulses into text."""
 
-    def __init__(self, port="", dot_duration=0.15, threshold=1.5):
-        """Initializes the MorseReceiver state and timing parameters.
-
-        Args:
-            port (str, optional): VISA resource port name. Defaults to "".
-            dot_duration (float, optional): Duration of a Morse dot in seconds. Defaults to 0.15.
-            threshold (float, optional): Voltage threshold in Volts separating dark from light. Defaults to 1.5.
-        """
+    def __init__(
+        self,
+        port: str = "",
+        dot_duration: float = 0.15,
+        threshold: float = 0.5,
+        invert: bool = False,
+        hysteresis: float = 0.03,
+        channel: int = 2,
+        bias_mode: str = "3.3 V",
+        debounce_samples: int = 2,
+    ):
+        """Initializes the MorseReceiver state and timing parameters."""
         self.port = port
         self.dot_duration = dot_duration
         self.threshold = threshold
+        self.invert = invert
+        self.hysteresis = hysteresis
+        self.channel = channel
+        self.bias_mode = bias_mode
+        self.debounce_samples = max(1, int(debounce_samples))
         self.device: ArduinoVISADevice | None = None
 
         self.reset()
 
     def reset(self):
-        """Resets the decoder buffers and received message."""
-        self._is_light_prev = False
+        """Resets the decoder buffers, debounce state, and received message."""
+        self._is_light = False
         self._last_change = time.monotonic()
+        self._pending_state: bool | None = None
+        self._pending_since = 0.0
+        self._pending_count = 0
         self._symbol_buffer = ""
         self.received_text = ""
+        self.last_pulse_info = "-"
+
+    def apply_bias(self):
+        """Applies the configured CH0 bias voltage on the active device."""
+        if self.device is None:
+            return
+        if self.bias_mode == "3.3 V":
+            self.device.set_output_voltage(3.3, channel=0)
+        elif self.bias_mode == "0.0 V":
+            self.device.set_output_voltage(0.0, channel=0)
+        # Bij "Off" wordt bewust niet naar CH0 geschreven
 
     def connect(self):
-        """Opens the VISA device connection for continuous LDR polling."""
+        """Opens the VISA device connection and applies CH0 bias if configured."""
         if self.device is None:
             self.device = ArduinoVISADevice(self.port)
+            self.apply_bias()
 
     def disconnect(self):
         """Closes the active VISA device connection if open."""
@@ -70,38 +94,100 @@ class MorseReceiver:
         finally:
             device.close()
 
-    def poll(self) -> tuple[float, str, str]:
-        """Reads the LDR voltage once on channel 2 and updates the decoded Morse message.
+    def measure_average_voltage(self, samples: int = 10) -> float:
+        """Measures the average sensor voltage, reusing the active connection if open."""
+        if self.device is not None:
+            self.apply_bias()
+            return self.device.get_averaged_voltage(channel=self.channel, samples=samples)
+
+        device = ArduinoVISADevice(self.port)
+        try:
+            if self.bias_mode == "3.3 V":
+                device.set_output_voltage(3.3, channel=0)
+            elif self.bias_mode == "0.0 V":
+                device.set_output_voltage(0.0, channel=0)
+            return device.get_averaged_voltage(channel=self.channel, samples=samples)
+        finally:
+            device.close()
+
+    def apply_calibration(self, v_dark: float, v_light: float) -> tuple[float, bool, float, float]:
+        """Computes threshold, polarity, and hysteresis from dark/light voltages.
 
         Returns:
-            tuple: (voltage, current_morse_buffer, full_received_text)
+            tuple: (threshold, invert, hysteresis, signal_diff)
+        """
+        diff = abs(v_light - v_dark)
+        self.threshold = (v_dark + v_light) / 2.0
+        self.invert = v_light < v_dark
+        self.hysteresis = max(0.004, min(0.15, diff * 0.15))
+        return self.threshold, self.invert, self.hysteresis, diff
+
+    def _classify_light(self, voltage: float) -> bool:
+        """Applies Schmitt-trigger hysteresis to classify voltage as light or dark."""
+        eff_hyst = min(self.hysteresis, max(0.003, abs(self.threshold) * 0.2))
+
+        if self.invert:
+            if self._is_light:
+                return voltage < (self.threshold + eff_hyst)
+            return voltage < (self.threshold - eff_hyst)
+
+        if self._is_light:
+            return voltage > (self.threshold - eff_hyst)
+        return voltage > (self.threshold + eff_hyst)
+
+    def poll(self) -> tuple[float, bool, str, str, str]:
+        """Reads the sensor voltage once and updates the decoded Morse message.
+
+        Returns:
+            tuple: (voltage, is_light, current_morse_buffer, full_received_text, last_pulse_info)
         """
         if self.device is None:
             self.connect()
 
-        voltage = float(self.device.get_input_voltage(channel=2))
-        is_light = voltage > self.threshold
+        voltage = float(self.device.get_input_voltage(channel=self.channel))
+        raw_is_light = self._classify_light(voltage)
         now = time.monotonic()
+
+        # Debounce: een overgang telt pas na meerdere opeenvolgende metingen
+        if raw_is_light != self._is_light:
+            if self._pending_state == raw_is_light:
+                self._pending_count += 1
+            else:
+                self._pending_state = raw_is_light
+                self._pending_since = now
+                self._pending_count = 1
+
+            if self._pending_count >= self.debounce_samples:
+                transition_time = self._pending_since
+                pulse_duration = transition_time - self._last_change
+
+                if self._is_light:  # noqa: SIM102
+                    # Bevestigde overgang LIGHT -> DARK: classificeer dot of dash
+                    if pulse_duration >= 0.3 * self.dot_duration:
+                        symbol = "." if pulse_duration < 2.0 * self.dot_duration else "-"
+                        self._symbol_buffer += symbol
+                        self.last_pulse_info = f"{pulse_duration:.2f}s -> '{symbol}'"
+
+                self._is_light = raw_is_light
+                self._last_change = transition_time
+                self._pending_state = None
+                self._pending_count = 0
+        else:
+            self._pending_state = None
+            self._pending_count = 0
+
+        # Pauzedetectie tussen letters en woorden (alleen bij stabiel donker signaal)
         elapsed = now - self._last_change
+        if not self._is_light and self._pending_state is None:
+            if self._symbol_buffer and elapsed > 2.1 * self.dot_duration:
+                letter = REVERSE_MORSE_DICT.get(self._symbol_buffer, "?")
+                self.received_text += letter
+                self._symbol_buffer = ""
+            elif (
+                self.received_text
+                and not self.received_text.endswith(" ")
+                and elapsed > 5.2 * self.dot_duration
+            ):
+                self.received_text += " "
 
-        if is_light != self._is_light_prev:
-            if self._is_light_prev:
-                # Light just turned OFF -> classify pulse as dot or dash
-                if elapsed < 2.2 * self.dot_duration:
-                    self._symbol_buffer += "."
-                else:
-                    self._symbol_buffer += "-"
-            self._is_light_prev = is_light
-            self._last_change = now
-
-        elif not is_light and self._symbol_buffer and elapsed > 1.8 * self.dot_duration:
-            # Pause between letters -> decode current symbol buffer
-            letter = REVERSE_MORSE_DICT.get(self._symbol_buffer, "?")
-            self.received_text += letter
-            self._symbol_buffer = ""
-
-        elif not is_light and self.received_text and not self.received_text.endswith(" ") and elapsed > 5.0 * self.dot_duration:
-            # Long pause between words -> append a space
-            self.received_text += " "
-
-        return voltage, self._symbol_buffer, self.received_text
+        return voltage, self._is_light, self._symbol_buffer, self.received_text, self.last_pulse_info

@@ -13,43 +13,60 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
     """GUI window for listening to and decoding incoming Morse code signals."""
 
     def __init__(self):
-        """Initializes the main window, controls, message display, and polling timer."""
+        """Initializes the main window, controls, calibration tools, and polling timer."""
         super().__init__()
         self.setWindowTitle("Pythondaq - Morse Receiver")
-        self.resize(750, 420)
+        self.resize(780, 460)
 
         self.receiver = MorseReceiver()
+        self._cal_dark: float | None = None
+        self._cal_light: float | None = None
 
         central_widget = QtWidgets.QWidget()
         self.setCentralWidget(central_widget)
         main_layout = QtWidgets.QVBoxLayout(central_widget)
 
-        # Top settings bar
-        controls_layout = QtWidgets.QHBoxLayout()
-        main_layout.addLayout(controls_layout)
+        # Rij 1: Apparaat- en sensorinstellingen
+        hw_layout = QtWidgets.QHBoxLayout()
+        main_layout.addLayout(hw_layout)
 
-        controls_layout.addWidget(QtWidgets.QLabel("Port:"))
+        hw_layout.addWidget(QtWidgets.QLabel("Port:"))
         self.port_combo = QtWidgets.QComboBox()
-        controls_layout.addWidget(self.port_combo)
+        hw_layout.addWidget(self.port_combo, stretch=2)
 
-        controls_layout.addWidget(QtWidgets.QLabel("Threshold (V):"))
+        hw_layout.addWidget(QtWidgets.QLabel("Channel:"))
+        self.channel_combo = QtWidgets.QComboBox()
+        self.channel_combo.addItems(["CH2", "CH1"])
+        hw_layout.addWidget(self.channel_combo)
+
+        hw_layout.addWidget(QtWidgets.QLabel("CH0 Bias:"))
+        self.bias_combo = QtWidgets.QComboBox()
+        self.bias_combo.addItems(["3.3 V", "0.0 V", "Off"])
+        hw_layout.addWidget(self.bias_combo)
+
+        # Rij 2: Decoderinstellingen
+        decode_layout = QtWidgets.QHBoxLayout()
+        main_layout.addLayout(decode_layout)
+
+        decode_layout.addWidget(QtWidgets.QLabel("Threshold (V):"))
         self.threshold_spin = QtWidgets.QDoubleSpinBox()
-        self.threshold_spin.setRange(-3.3, 3.3)
-        self.threshold_spin.setSingleStep(0.1)
-        self.threshold_spin.setValue(1.5)
-        controls_layout.addWidget(self.threshold_spin)
+        self.threshold_spin.setDecimals(3)
+        self.threshold_spin.setRange(0.0, 3.3)
+        self.threshold_spin.setSingleStep(0.02)
+        self.threshold_spin.setValue(0.500)
+        decode_layout.addWidget(self.threshold_spin)
 
-        controls_layout.addWidget(QtWidgets.QLabel("Dot (s):"))
+        decode_layout.addWidget(QtWidgets.QLabel("Dot (s):"))
         self.dot_spin = QtWidgets.QDoubleSpinBox()
         self.dot_spin.setRange(0.05, 1.0)
         self.dot_spin.setSingleStep(0.05)
-        self.dot_spin.setValue(0.25)
-        controls_layout.addWidget(self.dot_spin)
+        self.dot_spin.setValue(0.15)
+        decode_layout.addWidget(self.dot_spin)
 
         self.invert_check = QtWidgets.QCheckBox("Light lowers voltage")
-        controls_layout.addWidget(self.invert_check)
+        decode_layout.addWidget(self.invert_check)
 
-        # Action buttons
+        # Rij 3: Actie- en kalibratieknoppen
         btn_layout = QtWidgets.QHBoxLayout()
         main_layout.addLayout(btn_layout)
 
@@ -57,32 +74,50 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
         self.listen_btn.setCheckable(True)
         btn_layout.addWidget(self.listen_btn)
 
+        self.cal_dark_btn = QtWidgets.QPushButton("Calibrate Dark")
+        btn_layout.addWidget(self.cal_dark_btn)
+
+        self.cal_light_btn = QtWidgets.QPushButton("Calibrate Light")
+        btn_layout.addWidget(self.cal_light_btn)
+
         self.clear_btn = QtWidgets.QPushButton("Clear")
         btn_layout.addWidget(self.clear_btn)
 
-        # Live decoded message display
+        # Live gedecodeerd bericht
         main_layout.addWidget(QtWidgets.QLabel("Received Message:"))
         self.message_display = QtWidgets.QTextEdit()
         self.message_display.setReadOnly(True)
         self.message_display.setStyleSheet("font-size: 18px;")
         main_layout.addWidget(self.message_display)
 
-        # Status bar
+        # Statusbalk
         self.status_bar = self.statusBar()
         self.status_bar.showMessage("No device selected.")
 
-        # Timer for polling the sensor without threads
+        # Timer voor snelle, niet-blokkerende polling
         self.poll_timer = QtCore.QTimer()
         self.poll_timer.timeout.connect(self.update_receiver)
 
-        # Connect signals and slots
+        # Signalen en slots verbinden
         self.port_combo.currentTextChanged.connect(self.update_device_status)
+        self.channel_combo.currentTextChanged.connect(self.update_sensor_settings)
+        self.bias_combo.currentTextChanged.connect(self.update_sensor_settings)
         self.listen_btn.toggled.connect(self.toggle_listening)
+        self.cal_dark_btn.clicked.connect(self.calibrate_dark)
+        self.cal_light_btn.clicked.connect(self.calibrate_light)
         self.clear_btn.clicked.connect(self.clear_message)
 
-        # Populate available ports
+        # Beschikbare poorten laden
         self.port_combo.addItem("Select a port...")
         self.port_combo.addItems(list_resources())
+
+    def _sync_settings_to_model(self):
+        """Copies current UI settings into the MorseReceiver model."""
+        self.receiver.channel = 2 if self.channel_combo.currentText() == "CH2" else 1
+        self.receiver.bias_mode = self.bias_combo.currentText()
+        self.receiver.threshold = self.threshold_spin.value()
+        self.receiver.dot_duration = self.dot_spin.value()
+        self.receiver.invert = self.invert_check.isChecked()
 
     @Slot(str)
     def update_device_status(self, port: str):
@@ -99,6 +134,18 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
             self.status_bar.showMessage(f"Invalid device on {port}")
             QtWidgets.QMessageBox.warning(self, "Connection Error", str(exc))
 
+    @Slot(str)
+    def update_sensor_settings(self, _value: str):
+        """Applies channel and CH0 bias changes live without needing to reconnect."""
+        self._cal_dark = None
+        self._cal_light = None
+        self._sync_settings_to_model()
+        try:
+            self.receiver.apply_bias()
+            self.receiver.reset()
+        except (VisaIOError, ValueError, OSError) as exc:
+            self.status_bar.showMessage(f"Config error: {exc}")
+
     @Slot(bool)
     def toggle_listening(self, listening: bool):
         """Starts or stops reading the sensor."""
@@ -106,14 +153,14 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
             port = self.port_combo.currentText()
             if not port or port == "Select a port...":
                 self.listen_btn.setChecked(False)
-                QtWidgets.QMessageBox.warning(self, "Connection Error", "Please select a valid port first.")
+                QtWidgets.QMessageBox.warning(
+                    self, "Connection Error", "Please select a valid port first."
+                )
                 return
 
             try:
                 self.receiver.port = port
-                self.receiver.threshold = self.threshold_spin.value()
-                self.receiver.dot_duration = self.dot_spin.value()
-                self.receiver.invert = self.invert_check.isChecked()
+                self._sync_settings_to_model()
                 self.receiver.reset()
                 self.receiver.connect()
             except (VisaIOError, ValueError, OSError) as exc:
@@ -123,7 +170,7 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
 
             self.port_combo.setEnabled(False)
             self.listen_btn.setText("Stop Listening")
-            self.poll_timer.start(20)
+            self.poll_timer.start(15)
         else:
             self.poll_timer.stop()
             self.receiver.disconnect()
@@ -131,16 +178,80 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
             self.listen_btn.setText("Start Listening")
             self.status_bar.showMessage("Stopped listening.")
 
+    def _run_calibration_step(self, is_light: bool):
+        """Measures either the dark or light reference voltage and updates threshold."""
+        port = self.port_combo.currentText()
+        if not port or port == "Select a port...":
+            QtWidgets.QMessageBox.warning(
+                self, "Connection Error", "Please select a valid port first."
+            )
+            return
+
+        self.receiver.port = port
+        self._sync_settings_to_model()
+
+        try:
+            voltage = self.receiver.measure_average_voltage(samples=10)
+        except (VisaIOError, ValueError, OSError) as exc:
+            QtWidgets.QMessageBox.warning(self, "Calibration Error", str(exc))
+            return
+
+        if is_light:
+            self._cal_light = voltage
+            label = "Light"
+        else:
+            self._cal_dark = voltage
+            label = "Dark"
+
+        if self._cal_dark is not None and self._cal_light is not None:
+            threshold, invert, hyst, diff = self.receiver.apply_calibration(
+                self._cal_dark, self._cal_light
+            )
+            self.threshold_spin.setValue(threshold)
+            self.invert_check.setChecked(invert)
+            self.receiver.reset()
+
+            if diff < 0.015:
+                QtWidgets.QMessageBox.information(
+                    self,
+                    "Klein signaalverschil",
+                    f"Dark: {self._cal_dark:.3f} V | Light: {self._cal_light:.3f} V "
+                    f"(verschil: {diff:.3f} V).\n\n"
+                    "Probeer een andere combinatie van 'CH0 Bias' (3.3 V / 0.0 V / Off) "
+                    "of 'Channel' (CH2 / CH1) en kalibreer opnieuw.",
+                )
+            else:
+                self.status_bar.showMessage(
+                    f"Gekalibreerd! Dark={self._cal_dark:.3f}V, Light={self._cal_light:.3f}V -> "
+                    f"Threshold={threshold:.3f}V (hyst={hyst:.3f}V)"
+                )
+        else:
+            self.status_bar.showMessage(
+                f"{label} gemeten: {voltage:.3f} V. Meet nu ook de andere stand."
+            )
+
+    @Slot()
+    def calibrate_dark(self):
+        """Measures dark voltage reference."""
+        self._run_calibration_step(is_light=False)
+
+    @Slot()
+    def calibrate_light(self):
+        """Measures light voltage reference."""
+        self._run_calibration_step(is_light=True)
+
     @Slot()
     def update_receiver(self):
         """Polls the sensor once and updates the live text display."""
         try:
-            self.receiver.threshold = self.threshold_spin.value()
-            self.receiver.dot_duration = self.dot_spin.value()
-            self.receiver.invert = self.invert_check.isChecked()
-            voltage, buffer_str, text = self.receiver.poll()
+            self._sync_settings_to_model()
+            voltage, is_light, buffer_str, text, last_pulse = self.receiver.poll()
             self.message_display.setPlainText(text)
-            self.status_bar.showMessage(f"Sensor: {voltage:.2f} V | Buffer: '{buffer_str}'")
+            state = "LIGHT" if is_light else "DARK"
+            ch = self.channel_combo.currentText()
+            self.status_bar.showMessage(
+                f"{ch}: {voltage:.3f} V ({state}) | Buffer: '{buffer_str}' | Last: {last_pulse}"
+            )
         except (VisaIOError, ValueError, OSError) as exc:
             self.listen_btn.setChecked(False)
             self.status_bar.showMessage(f"Read error: {exc}")
