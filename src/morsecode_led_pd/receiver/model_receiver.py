@@ -3,7 +3,7 @@
 import time # noqa: I001
 import warnings
 
-from morsecode_led_pd.receiver.controller_receiver import ArduinoVISADevice, list_resources
+from morsecode_led_pd.receiver.controller_receiver import ArduinoVISADevice, list_resources # noqa: F401
 
 warnings.filterwarnings(
     "ignore",
