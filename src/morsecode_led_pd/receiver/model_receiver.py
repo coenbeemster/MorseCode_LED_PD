@@ -1,4 +1,4 @@
-"""Model class for receiving and decoding Morse code signals via an LDR sensor."""
+"""Model class for receiving and decoding Morse code signals via a light sensor."""
 
 import time  # noqa: I001
 import warnings
@@ -27,16 +27,10 @@ REVERSE_MORSE_DICT = {
 
 
 class MorseReceiver:
-    """Model class that decodes incoming LDR voltage pulses into text."""
+    """Model class that decodes incoming differential sensor voltage pulses into text."""
 
-    def __init__(self, port="", dot_duration=0.15, threshold=1.5):
-        """Initializes the MorseReceiver state and timing parameters.
-
-        Args:
-            port (str, optional): VISA resource port name. Defaults to "".
-            dot_duration (float, optional): Duration of a Morse dot in seconds. Defaults to 0.15.
-            threshold (float, optional): Voltage threshold in Volts separating dark from light. Defaults to 1.5.
-        """
+    def __init__(self, port="", dot_duration=0.25, threshold=1.5):
+        """Initializes the MorseReceiver state and timing parameters."""
         self.port = port
         self.dot_duration = dot_duration
         self.threshold = threshold
@@ -52,7 +46,7 @@ class MorseReceiver:
         self.received_text = ""
 
     def connect(self):
-        """Opens the VISA device connection for continuous LDR polling."""
+        """Opens the VISA device connection for continuous polling."""
         if self.device is None:
             self.device = ArduinoVISADevice(self.port)
 
@@ -71,22 +65,17 @@ class MorseReceiver:
             device.close()
 
     def poll(self) -> tuple[float, str, str]:
-        """Reads the LDR voltage once on channel 2 and updates the decoded Morse message.
-
-        Returns:
-            tuple: (voltage, current_morse_buffer, full_received_text)
-        """
+        """Reads V_ch1 - V_ch2 once and updates the decoded Morse message."""
         if self.device is None:
             self.connect()
 
-        voltage = float(self.device.get_input_voltage(channel=2))
+        voltage = float(self.device.get_differential_voltage(ch_high=1, ch_low=2))
         is_light = voltage > self.threshold
         now = time.monotonic()
         elapsed = now - self._last_change
 
         if is_light != self._is_light_prev:
             if self._is_light_prev:
-                # Light just turned OFF -> classify pulse as dot or dash
                 if elapsed < 2.2 * self.dot_duration:
                     self._symbol_buffer += "."
                 else:
@@ -95,13 +84,11 @@ class MorseReceiver:
             self._last_change = now
 
         elif not is_light and self._symbol_buffer and elapsed > 1.8 * self.dot_duration:
-            # Pause between letters -> decode current symbol buffer
             letter = REVERSE_MORSE_DICT.get(self._symbol_buffer, "?")
             self.received_text += letter
             self._symbol_buffer = ""
 
         elif not is_light and self.received_text and not self.received_text.endswith(" ") and elapsed > 5.0 * self.dot_duration:
-            # Long pause between words -> append a space
             self.received_text += " "
 
         return voltage, self._symbol_buffer, self.received_text
