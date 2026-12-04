@@ -35,7 +35,8 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
         controls_layout.addWidget(QtWidgets.QLabel("Threshold (V):"))
         self.threshold_spin = QtWidgets.QDoubleSpinBox()
         self.threshold_spin.setRange(0.0, 3.3)
-        self.threshold_spin.setSingleStep(0.1)
+        self.threshold_spin.setSingleStep(0.01)
+        self.threshold_spin.setDecimals(5)
         self.threshold_spin.setValue(1.5)
         controls_layout.addWidget(self.threshold_spin)
 
@@ -135,7 +136,7 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
             self.receiver.dot_duration = self.dot_spin.value()
             voltage, buffer_str, text = self.receiver.poll()
             self.message_display.setPlainText(text)
-            self.status_bar.showMessage(f"LDR: {voltage:.2f} V | Buffer: '{buffer_str}'")
+            self.status_bar.showMessage(f"LDR: {voltage:.5f} V | Buffer: '{buffer_str}'")
         except (VisaIOError, ValueError, OSError) as exc:
             self.listen_btn.setChecked(False)
             self.status_bar.showMessage(f"Read error: {exc}")

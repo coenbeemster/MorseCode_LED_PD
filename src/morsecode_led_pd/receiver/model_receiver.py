@@ -1,9 +1,9 @@
 """Model class for receiving and decoding Morse code signals via an LDR sensor."""
 
-import time # noqa: I001
+import time  # noqa: I001
 import warnings
 
-from morsecode_led_pd.receiver.controller_receiver import ArduinoVISADevice, list_resources # noqa: F401
+from morsecode_led_pd.receiver.controller_receiver import ArduinoVISADevice, list_resources  # noqa: F401
 
 warnings.filterwarnings(
     "ignore",
@@ -71,7 +71,7 @@ class MorseReceiver:
             device.close()
 
     def poll(self) -> tuple[float, str, str]:
-        """Reads the LDR voltage once and updates the decoded Morse message.
+        """Reads the LDR voltage once on channel 2 and updates the decoded Morse message.
 
         Returns:
             tuple: (voltage, current_morse_buffer, full_received_text)
@@ -79,7 +79,7 @@ class MorseReceiver:
         if self.device is None:
             self.connect()
 
-        voltage = float(self.device.get_input_voltage(channel=1))
+        voltage = float(self.device.get_input_voltage(channel=2))
         is_light = voltage > self.threshold
         now = time.monotonic()
         elapsed = now - self._last_change
@@ -87,20 +87,20 @@ class MorseReceiver:
         if is_light != self._is_light_prev:
             if self._is_light_prev:
                 # Light just turned OFF -> classify pulse as dot or dash
-                if elapsed < 2.0 * self.dot_duration:
+                if elapsed < 2.2 * self.dot_duration:
                     self._symbol_buffer += "."
                 else:
                     self._symbol_buffer += "-"
             self._is_light_prev = is_light
             self._last_change = now
 
-        elif not is_light and self._symbol_buffer and elapsed > 2.2 * self.dot_duration:
+        elif not is_light and self._symbol_buffer and elapsed > 1.8 * self.dot_duration:
             # Pause between letters -> decode current symbol buffer
             letter = REVERSE_MORSE_DICT.get(self._symbol_buffer, "?")
             self.received_text += letter
             self._symbol_buffer = ""
 
-        elif not is_light and self.received_text and not self.received_text.endswith(" ") and elapsed > 5.5 * self.dot_duration:
+        elif not is_light and self.received_text and not self.received_text.endswith(" ") and elapsed > 5.0 * self.dot_duration:
             # Long pause between words -> append a space
             self.received_text += " "
 

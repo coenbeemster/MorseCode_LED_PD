@@ -26,7 +26,7 @@ class ArduinoVISADevice:
         """Queries and returns the device identification string."""
         return self.device.query("*IDN?")
 
-    def get_input_voltage(self, channel: int = 1) -> float:
+    def get_input_voltage(self, channel: int = 2) -> float:
         """Reads the raw ADC value on the given channel and converts it to Volts."""
         raw_value = int(self.device.query(f"MEAS:CH{channel}?"))
         return raw_value * self.adc_to_volt
