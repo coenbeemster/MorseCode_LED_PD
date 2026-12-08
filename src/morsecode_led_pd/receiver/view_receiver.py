@@ -1,6 +1,7 @@
 """Graphical User Interface (GUI) for receiving Morse code messages via a light sensor."""
 
 import sys
+import webbrowser
 
 from PySide6 import QtCore, QtWidgets
 from PySide6.QtCore import Slot
@@ -133,6 +134,9 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
             self.centralWidget(), self.cal_light_btn.rect().center()
         )
         self.rainbow_overlay.trigger(origin=QtCore.QPointF(center), count=65)
+        webbrowser.open(
+            "https://tlc.uva.nl/wp-content/uploads/2022/03/Foto2_TDreef-300x281.jpg"
+        )
 
     @Slot()
     def _celebrate_message_complete(self):
@@ -143,6 +147,9 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
         enable_rainbow_text(self.listen_btn, speed_ms=10, duration_ms=3500)
         center = self.message_display.mapTo(
             self.centralWidget(), self.message_display.rect().center()
+        )
+        webbrowser.open(
+            "https://tlc.uva.nl/wp-content/uploads/2022/03/Foto2_TDreef-300x281.jpg"
         )
         self.rainbow_overlay.trigger(origin=QtCore.QPointF(center), count=130)
 
