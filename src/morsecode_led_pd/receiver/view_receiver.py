@@ -7,6 +7,10 @@ from PySide6.QtCore import Slot
 from pyvisa.errors import VisaIOError
 
 from morsecode_led_pd.receiver.model_receiver import MorseReceiver, list_resources
+from morsecode_led_pd.receiver.rainbow_effects import (
+    RainbowExplosionOverlay,
+    enable_rainbow_text,
+)
 
 
 class MorseReceiverUI(QtWidgets.QMainWindow):
@@ -21,6 +25,8 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
         self.receiver = MorseReceiver()
         self._cal_dark: float | None = None
         self._cal_light: float | None = None
+        self._last_text = ""
+        self._celebrated_current_msg = False
 
         central_widget = QtWidgets.QWidget()
         self.setCentralWidget(central_widget)
@@ -94,9 +100,17 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
         self.status_bar = self.statusBar()
         self.status_bar.showMessage("No device selected.")
 
+        # Regenboog-explosie overlay over het hele venster
+        self.rainbow_overlay = RainbowExplosionOverlay(central_widget)
+
         # Timer voor snelle, niet-blokkerende polling
         self.poll_timer = QtCore.QTimer()
         self.poll_timer.timeout.connect(self.update_receiver)
+
+        # Timer die detecteert wanneer een bericht klaar is met binnenkomen
+        self.msg_done_timer = QtCore.QTimer()
+        self.msg_done_timer.setSingleShot(True)
+        self.msg_done_timer.timeout.connect(self._celebrate_message_complete)
 
         # Signalen en slots verbinden
         self.port_combo.currentTextChanged.connect(self.update_device_status)
@@ -110,6 +124,27 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
         # Beschikbare poorten laden
         self.port_combo.addItem("Select a port...")
         self.port_combo.addItems(list_resources())
+
+    def _celebrate_calibration(self):
+        """Triggers rainbow button text and a particle burst when calibration succeeds."""
+        enable_rainbow_text(self.cal_dark_btn, speed_ms=12, duration_ms=3000)
+        enable_rainbow_text(self.cal_light_btn, speed_ms=12, duration_ms=3000)
+        center = self.cal_light_btn.mapTo(
+            self.centralWidget(), self.cal_light_btn.rect().center()
+        )
+        self.rainbow_overlay.trigger(origin=QtCore.QPointF(center), count=65)
+
+    @Slot()
+    def _celebrate_message_complete(self):
+        """Triggers a full rainbow explosion when a full message finishes decoding."""
+        if self._celebrated_current_msg or not self.receiver.received_text.strip():
+            return
+        self._celebrated_current_msg = True
+        enable_rainbow_text(self.listen_btn, speed_ms=10, duration_ms=3500)
+        center = self.message_display.mapTo(
+            self.centralWidget(), self.message_display.rect().center()
+        )
+        self.rainbow_overlay.trigger(origin=QtCore.QPointF(center), count=130)
 
     def _sync_settings_to_model(self):
         """Copies current UI settings into the MorseReceiver model."""
@@ -162,6 +197,8 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
                 self.receiver.port = port
                 self._sync_settings_to_model()
                 self.receiver.reset()
+                self._last_text = ""
+                self._celebrated_current_msg = False
                 self.receiver.connect()
             except (VisaIOError, ValueError, OSError) as exc:
                 self.listen_btn.setChecked(False)
@@ -173,10 +210,13 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
             self.poll_timer.start(15)
         else:
             self.poll_timer.stop()
+            self.msg_done_timer.stop()
             self.receiver.disconnect()
             self.port_combo.setEnabled(True)
             self.listen_btn.setText("Start Listening")
             self.status_bar.showMessage("Stopped listening.")
+            if self.receiver.received_text.strip():
+                self._celebrate_message_complete()
 
     def _run_calibration_step(self, is_light: bool):
         """Measures either the dark or light reference voltage and updates threshold."""
@@ -210,6 +250,8 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
             self.threshold_spin.setValue(threshold)
             self.invert_check.setChecked(invert)
             self.receiver.reset()
+            self._last_text = ""
+            self._celebrated_current_msg = False
 
             if diff < 0.015:
                 QtWidgets.QMessageBox.information(
@@ -225,6 +267,7 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
                     f"Gekalibreerd! Dark={self._cal_dark:.3f}V, Light={self._cal_light:.3f}V -> "
                     f"Threshold={threshold:.3f}V (hyst={hyst:.3f}V)"
                 )
+                self._celebrate_calibration()
         else:
             self.status_bar.showMessage(
                 f"{label} gemeten: {voltage:.3f} V. Meet nu ook de andere stand."
@@ -247,6 +290,17 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
             self._sync_settings_to_model()
             voltage, is_light, buffer_str, text, last_pulse = self.receiver.poll()
             self.message_display.setPlainText(text)
+
+            # Reset de eind-timer zolang er nog licht binnenkomt of tekens in de buffer staan
+            if is_light or buffer_str:
+                self.msg_done_timer.stop()
+                self._celebrated_current_msg = False
+            elif text.strip() and text != self._last_text:
+                self._last_text = text
+                # Wacht tot na een volledige woordpauze (~8x dot_duration) om explosie te starten
+                wait_ms = max(900, int(self.receiver.dot_duration * 8000))
+                self.msg_done_timer.start(wait_ms)
+
             state = "LIGHT" if is_light else "DARK"
             ch = self.channel_combo.currentText()
             self.status_bar.showMessage(
@@ -259,12 +313,16 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
     @Slot()
     def clear_message(self):
         """Clears the received message and decoder buffer."""
+        self.msg_done_timer.stop()
         self.receiver.reset()
+        self._last_text = ""
+        self._celebrated_current_msg = False
         self.message_display.clear()
 
     def closeEvent(self, event):
         """Ensures the timer stops and the VISA port closes when closing the window."""
         self.poll_timer.stop()
+        self.msg_done_timer.stop()
         self.receiver.disconnect()
         super().closeEvent(event)
 
