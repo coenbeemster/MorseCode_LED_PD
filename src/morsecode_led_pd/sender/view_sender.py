@@ -1,11 +1,13 @@
 """Graphical User Interface (GUI) for sending Morse code messages via an LED."""
 
 import sys
+import webbrowser
 
 from PySide6 import QtCore, QtWidgets
 from PySide6.QtCore import Slot
 from pyvisa.errors import VisaIOError
 
+from morsecode_led_pd.sender.explosion_sender import trigger_explosion
 from morsecode_led_pd.sender.model_sender import MorseSender, list_resources
 from morsecode_led_pd.sender.rainbow_sender import enable_rainbow_text
 
@@ -18,7 +20,6 @@ class MorseSenderUI(QtWidgets.QMainWindow):
         super().__init__()
         self.setWindowTitle("Pythondaq - Morse Sender")
         self.resize(650, 460)
-
         self.sender = MorseSender()
         self._schedule: list[tuple[bool, float, str]] = []
         self._step_index = 0
@@ -79,6 +80,11 @@ class MorseSenderUI(QtWidgets.QMainWindow):
 
         self.clear_btn = QtWidgets.QPushButton("Clear")
         btn_layout.addWidget(self.clear_btn)
+        self.clear_btn.setObjectName("crazyclearbutton")
+        self.clear_btn.setStyleSheet(
+            "QWidget#crazyclearbutton { background-color: purple; }"
+        )
+        enable_rainbow_text(self.clear_btn)
 
         # Progress bar
         self.progress_bar = QtWidgets.QProgressBar()
@@ -199,6 +205,11 @@ class MorseSenderUI(QtWidgets.QMainWindow):
         self._set_inputs_enabled(True)
         self._reset_send_button()
         self.status_bar.showMessage(status_message)
+        for i in range(0, 10):
+            trigger_explosion(self.send_btn, count=100, scale=5)
+        webbrowser.open(
+            "https://pbs.twimg.com/profile_images/1375731309696409600/apMkOQcY_400x400.jpg"
+        )
 
     def _set_inputs_enabled(self, enabled: bool):
         """Enables or disables input controls during transmission."""
