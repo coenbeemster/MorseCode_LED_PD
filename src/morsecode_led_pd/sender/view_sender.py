@@ -7,6 +7,7 @@ from PySide6.QtCore import Slot
 from pyvisa.errors import VisaIOError
 
 from morsecode_led_pd.sender.model_sender import MorseSender, list_resources
+from morsecode_led_pd.sender.rainbow_sender import enable_rainbow_text
 
 
 class MorseSenderUI(QtWidgets.QMainWindow):
@@ -70,6 +71,11 @@ class MorseSenderUI(QtWidgets.QMainWindow):
         self.send_btn = QtWidgets.QPushButton("Send Morse")
         self.send_btn.setCheckable(True)
         btn_layout.addWidget(self.send_btn)
+        self.send_btn.setObjectName("crazysendbutton")
+        self.send_btn.setStyleSheet(
+            "QWidget#crazysendbutton { background-color: black; }"
+        )
+        enable_rainbow_text(self.send_btn)
 
         self.clear_btn = QtWidgets.QPushButton("Clear")
         btn_layout.addWidget(self.clear_btn)
