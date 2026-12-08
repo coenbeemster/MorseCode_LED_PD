@@ -134,10 +134,6 @@ class MorseReceiverUI(QtWidgets.QMainWindow):
             self.centralWidget(), self.cal_light_btn.rect().center()
         )
         self.rainbow_overlay.trigger(origin=QtCore.QPointF(center), count=65)
-        webbrowser.open(
-            "https://tlc.uva.nl/wp-content/uploads/2022/03/Foto2_TDreef-300x281.jpg"
-        )
-
     @Slot()
     def _celebrate_message_complete(self):
         """Triggers a full rainbow explosion when a full message finishes decoding."""
